@@ -1,0 +1,87 @@
+# Compila mods do Sunrise no GitHub (roda tudo no navegador do celular).
+# Use: aba Actions > "Sunrise mod" > Run workflow > escolha a tarefa.
+#   sdk   -> baixa o SDK e gera o artefato "sdk" (pasta .sunrise/sdk) + o pin atual
+#   build -> descompacta mod.zip (na raiz do repositório), roda `check` e `build`, gera o .smod
+name: Sunrise mod
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "sdk ou build"
+        type: choice
+        options: [sdk, build]
+        default: build
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust recente
+        run: rustup update stable && rustc --version
+
+      - name: Instalar cargo-sunrise-mod (assinatura verificada)
+        run: |
+          set -eu
+          RELEASE=nightly
+          BASE=https://github.com/sunrise-org/sunrise/releases/download
+          KEY=r53xb3cuafGxZSicLz06KC+xXp9NJdPH8snNmXo5pAc=
+          OPENSSL=openssl
+          TOOL=tool-x86_64-unknown-linux-gnu.tar.xz
+          COMMIT=$(curl -fsSL "$BASE/nightly/sdk.json" | sed -n 's/.*"commit": *"\([0-9a-f]\{40\}\)".*/\1/p' | head -n 1)
+          [ -n "$COMMIT" ] || { echo "nao li o build do Nightly" >&2; exit 1; }
+          RELEASE=sdk-$COMMIT
+          echo "Nightly: $COMMIT"
+          cd "$(mktemp -d)"
+          curl -fsSLO "$BASE/$RELEASE/$TOOL"
+          curl -fsSLO "$BASE/$RELEASE/SHA256SUMS"
+          curl -fsSLO "$BASE/$RELEASE/SHA256SUMS.sig"
+          printf 'horizon release %s\n' "$RELEASE" | cat - SHA256SUMS > message
+          { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; printf '%s' "$KEY" | "$OPENSSL" base64 -d -A; } > key.der
+          signed=
+          while read -r line || [ -n "$line" ]; do
+            printf '%s' "$line" | "$OPENSSL" base64 -d -A > signature
+            "$OPENSSL" pkeyutl -verify -rawin -pubin -keyform DER -inkey key.der -in message -sigfile signature > /dev/null 2>&1 && signed=1
+          done < SHA256SUMS.sig
+          [ -n "$signed" ] || { echo "SHA256SUMS nao assinado pelo Sunrise" >&2; exit 1; }
+          grep " $TOOL\$" SHA256SUMS | sha256sum -c -
+          tar -xJf "$TOOL"
+          install -Dm755 cargo-sunrise-mod "$HOME/.local/bin/cargo-sunrise-mod"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Tarefa sdk
+        if: ${{ inputs.task == 'sdk' }}
+        run: |
+          set -x
+          cargo sunrise-mod new probe --template native 2>&1 | tee sdk.log
+          grep -n "sunrise = " probe/sunrise-mod.toml | tee -a sdk.log
+          mkdir -p out && cp -r probe/.sunrise/sdk out/sdk && cp probe/sunrise-mod.toml out/
+      - name: Guardar SDK
+        if: ${{ inputs.task == 'sdk' && always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk
+          path: |
+            out
+            sdk.log
+
+      - name: Tarefa build
+        if: ${{ inputs.task == 'build' }}
+        run: |
+          set -o pipefail
+          [ -f mod.zip ] || { echo "falta mod.zip na raiz do repositorio" >&2; exit 1; }
+          rm -rf mod && mkdir mod && unzip -q mod.zip -d mod
+          D=$(dirname "$(find mod -name sunrise-mod.toml -not -path '*/.sunrise/*' | head -n 1)")
+          echo "projeto em $D"; cd "$D"
+          cargo sunrise-mod check 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+          cargo sunrise-mod build -v 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          find . -name '*.smod' -not -path './.sunrise/*' -exec cp {} "$GITHUB_WORKSPACE/out/" \;
+      - name: Guardar resultado
+        if: ${{ inputs.task == 'build' && always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: build
+          path: |
+            out
+            build.log
