@@ -82,7 +82,7 @@ jobs:
           D=$(dirname "$(find mod -name sunrise-mod.toml -not -path '*/.sunrise/*' | head -n 1)")
           echo "projeto em $D"; cd "$D"
           cargo sunrise-mod check 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
-          cargo sunrise-mod build -v 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
+          cargo sunrise-mod build 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
           mkdir -p "$GITHUB_WORKSPACE/out"
           find . -name '*.smod' -not -path './.sunrise/*' -exec cp {} "$GITHUB_WORKSPACE/out/" \;
       - name: Guardar resultado
