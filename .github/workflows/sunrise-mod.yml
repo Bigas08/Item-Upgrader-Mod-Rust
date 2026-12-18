@@ -20,6 +20,9 @@ jobs:
       - name: Rust recente
         run: rustup update stable && rustc --version
 
+      - name: Bibliotecas do sistema (udev e ALSA, usadas na ligação)
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev
+
       - name: Instalar cargo-sunrise-mod (assinatura verificada)
         run: |
           set -eu
