@@ -1,7 +1,6 @@
 # Compila mods do Sunrise no GitHub (roda tudo no navegador do celular).
 # Use: aba Actions > "Sunrise mod" > Run workflow > escolha a tarefa.
-#   sdk   -> baixa o SDK e gera o artefato "sdk" (pasta .sunrise/sdk). Com mod.zip na raiz, usa o pin dele;
-#            sem mod.zip, usa o build mais recente
+#   sdk   -> baixa o SDK e gera o artefato "sdk" (pasta .sunrise/sdk) + o pin atual
 #   build -> descompacta mod.zip (na raiz do repositório), roda `check` e `build`, gera o .smod
 name: Sunrise mod
 on:
@@ -34,7 +33,7 @@ jobs:
           TOOL=tool-x86_64-unknown-linux-gnu.tar.xz
           # A ferramenta precisa ser do MESMO build do SDK que o mod fixa (pin em sunrise-mod.toml).
           COMMIT=
-          if [ -f mod.zip ]; then
+          if [ "${{ inputs.task }}" = build ] && [ -f mod.zip ]; then
             COMMIT=$(unzip -p mod.zip sunrise-mod.toml | sed -n 's/^ *sunrise *= *"\([0-9a-f]\{40\}\)".*/\1/p' | head -n 1)
             echo "pin do mod: $COMMIT"
           fi
@@ -89,16 +88,6 @@ jobs:
           cargo sunrise-mod build 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
           mkdir -p "$GITHUB_WORKSPACE/out"
           find . -name '*.smod' -not -path './.sunrise/*' -exec cp {} "$GITHUB_WORKSPACE/out/" \;
-      - name: Copiar o SDK do pin (a pasta .sunrise e oculta e nao sobe sozinha)
-        if: ${{ inputs.task == 'build' && always() }}
-        run: |
-          F=$(find mod -name sunrise-mod.toml -not -path '*/.sunrise/*' | head -n 1)
-          [ -n "$F" ] || exit 0
-          D=$(dirname "$F")
-          if [ -d "$D/.sunrise/sdk" ]; then
-            mkdir -p out/sdk-pin
-            cp -r "$D/.sunrise/sdk/." out/sdk-pin/
-          fi
       - name: Guardar resultado
         if: ${{ inputs.task == 'build' && always() }}
         uses: actions/upload-artifact@v4
