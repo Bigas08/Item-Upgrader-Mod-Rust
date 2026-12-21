@@ -89,6 +89,16 @@ jobs:
           cargo sunrise-mod build 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"
           mkdir -p "$GITHUB_WORKSPACE/out"
           find . -name '*.smod' -not -path './.sunrise/*' -exec cp {} "$GITHUB_WORKSPACE/out/" \;
+      - name: Copiar o SDK do pin (a pasta .sunrise e oculta e nao sobe sozinha)
+        if: ${{ inputs.task == 'build' && always() }}
+        run: |
+          F=$(find mod -name sunrise-mod.toml -not -path '*/.sunrise/*' | head -n 1)
+          [ -n "$F" ] || exit 0
+          D=$(dirname "$F")
+          if [ -d "$D/.sunrise/sdk" ]; then
+            mkdir -p out/sdk-pin
+            cp -r "$D/.sunrise/sdk/." out/sdk-pin/
+          fi
       - name: Guardar resultado
         if: ${{ inputs.task == 'build' && always() }}
         uses: actions/upload-artifact@v4
