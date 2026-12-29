@@ -12,17 +12,87 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust and system dependencies
+        run: |
+          rustup update stable
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev libasound2-dev
 
-      - name: Install the Sunrise mod tool
-        run: cargo install --locked --git https://github.com/sunrise-org/sunrise cargo-sunrise-mod
+      # mod.zip contains the actual Sunrise project, so read its SDK pin first.
+      # Install the cargo-sunrise-mod binary built for that exact SDK commit.
+      - name: Install the matching Sunrise mod tool
+        run: |
+          set -eu
+          BASE=https://github.com/sunrise-org/sunrise/releases/download
+          KEY=r53xb3cuafGxZSicLz06KC+xXp9NJdPH8snNmXo5pAc=
+          TOOL=tool-x86_64-unknown-linux-gnu.tar.xz
+
+          [ -f mod.zip ] || { echo "mod.zip not found at repository root" >&2; exit 1; }
+          COMMIT=$(unzip -p mod.zip sunrise-mod.toml | sed -n 's/^ *sunrise *= *"\([0-9a-f]\{40\}\)".*/\1/p' | head -n 1)
+          [ -n "$COMMIT" ] || { echo "Could not read the Sunrise SDK pin from mod.zip" >&2; exit 1; }
+
+          RELEASE=sdk-$COMMIT
+          echo "Using Sunrise build: $COMMIT"
+          TMP=$(mktemp -d)
+          cd "$TMP"
+          curl -fsSLO "$BASE/$RELEASE/$TOOL"
+          curl -fsSLO "$BASE/$RELEASE/SHA256SUMS"
+          curl -fsSLO "$BASE/$RELEASE/SHA256SUMS.sig"
+
+          printf 'horizon release %s\n' "$RELEASE" | cat - SHA256SUMS > message
+          { printf '\\060\\052\\060\\005\\006\\003\\053\\145\\160\\003\\041\\000'; printf '%s' "$KEY" | openssl base64 -d -A; } > key.der
+          signed=
+          while read -r line || [ -n "$line" ]; do
+            printf '%s' "$line" | openssl base64 -d -A > signature
+            openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey key.der -in message -sigfile signature > /dev/null 2>&1 && signed=1
+          done < SHA256SUMS.sig
+          [ -n "$signed" ] || { echo "Sunrise signature verification failed" >&2; exit 1; }
+
+          grep " $TOOL\$" SHA256SUMS | sha256sum -c -
+          tar -xJf "$TOOL"
+          install -Dm755 cargo-sunrise-mod "$HOME/.local/bin/cargo-sunrise-mod"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Extract the mod project
+        run: |
+          set -eu
+          rm -rf mod
+          mkdir mod
+          unzip -q mod.zip -d mod
+          MANIFEST=$(find mod -name sunrise-mod.toml -not -path '*/.sunrise/*' -print -quit)
+          [ -n "$MANIFEST" ] || { echo "sunrise-mod.toml not found inside mod.zip" >&2; exit 1; }
+          PROJECT_DIR=$(dirname "$MANIFEST")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project directory: $PROJECT_DIR"
 
       - name: Check against the pinned Sunrise SDK
         run: cargo sunrise-mod check
+        working-directory: ${{ github.workspace }}/${{ env.PROJECT_DIR }}
 
       - name: Run the complete Rust test suite
         run: cargo test --all-targets
+        working-directory: ${{ github.workspace }}/${{ env.PROJECT_DIR }}
 
-      - name: Build the native mod for the pinned SDK
+      - name: Build the native mod
         run: cargo sunrise-mod build
+        working-directory: ${{ github.workspace }}/${{ env.PROJECT_DIR }}
+
+      - name: Collect build outputs and logs
+        if: always()
+        run: |
+          mkdir -p out
+          if [ -d "$PROJECT_DIR" ]; then
+            find "$PROJECT_DIR" -type f -name '*.smod' -not -path '*/.sunrise/*' -exec cp {} out/ \; || true
+            if [ -d "$PROJECT_DIR/.sunrise/sdk" ]; then
+              mkdir -p out/sdk-pin
+              cp -r "$PROJECT_DIR/.sunrise/sdk/." out/sdk-pin/
+            fi
+          fi
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrader-build
+          path: out/
+          if-no-files-found: warn
