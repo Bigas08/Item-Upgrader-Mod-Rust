@@ -1,6 +1,6 @@
 # Build and test do Upgrader Items (id: upgrader_items).
-# Layout novo: o fonte do mod vive descompactado na raiz do repositório
-# (sunrise-mod.toml, Cargo.toml e src/ na raiz), não mais dentro de mod.zip.
+# Layout do repositório: o fonte do mod vive dentro de mod.zip na raiz;
+# o workflow descompacta para mod/ e trabalha lá dentro.
 # A ferramenta cargo-sunrise-mod vem da release sdk-<pin> — o mesmo build do
 # SDK que o sunrise-mod.toml fixa — com assinatura e SHA-256 verificados,
 # como no workflow antigo; nada de instalar do HEAD do Sunrise.
@@ -32,8 +32,8 @@ jobs:
           OPENSSL=openssl
           TOOL=tool-x86_64-unknown-linux-gnu.tar.xz
           # A ferramenta precisa ser do MESMO build do SDK que o mod fixa
-          # (pin lido do sunrise-mod.toml na raiz do repositório).
-          COMMIT=$(sed -n 's/^ *sunrise *= *"\([0-9a-f]\{40\}\)".*/\1/p' sunrise-mod.toml | head -n 1)
+          # (pin lido do sunrise-mod.toml dentro do mod.zip).
+          COMMIT=$(unzip -p mod.zip sunrise-mod.toml | sed -n 's/^ *sunrise *= *"\([0-9a-f]\{40\}\)".*/\1/p' | head -n 1)
           [ -n "$COMMIT" ] || { echo "nao li o pin do sunrise-mod.toml" >&2; exit 1; }
           RELEASE=sdk-$COMMIT
           echo "build do Sunrise: $COMMIT"
@@ -54,24 +54,34 @@ jobs:
           install -Dm755 cargo-sunrise-mod "$HOME/.local/bin/cargo-sunrise-mod"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: Descompactar mod.zip
+        run: |
+          set -eu
+          [ -f mod.zip ] || { echo "falta mod.zip na raiz do repositorio" >&2; exit 1; }
+          rm -rf mod && mkdir mod && unzip -q mod.zip -d mod
+          ls mod/sunrise-mod.toml
+
       - name: Check against the pinned Sunrise SDK
         run: |
           set -o pipefail
-          cargo sunrise-mod check 2>&1 | tee build.log
+          cd mod
+          cargo sunrise-mod check 2>&1 | tee ../build.log
 
       - name: Run the complete Rust test suite
         run: |
           set -o pipefail
-          cargo test --all-targets 2>&1 | tee -a build.log
+          cd mod
+          cargo test --all-targets 2>&1 | tee -a ../build.log
 
       - name: Build the native mod for the pinned SDK
         run: |
           set -o pipefail
-          cargo sunrise-mod build 2>&1 | tee -a build.log
-          mkdir -p out
+          cd mod
+          cargo sunrise-mod build 2>&1 | tee -a ../build.log
+          mkdir -p ../out
           # O pacote gerado segue o id do mod: upgrader_items.smod.
-          find . -name '*.smod' -not -path './.sunrise/*' -exec cp {} out/ \;
-          ls -l out
+          find . -name '*.smod' -not -path './.sunrise/*' -exec cp {} ../out/ \;
+          ls -l ../out
 
       - name: Guardar resultado (.smod e log)
         if: always()
